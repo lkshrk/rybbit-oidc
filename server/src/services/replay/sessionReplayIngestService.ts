@@ -1,4 +1,3 @@
-import { DateTime } from "luxon";
 import { clickhouse } from "../../db/clickhouse/clickhouse.js";
 import { RecordSessionReplayRequest } from "../../types/sessionReplay.js";
 import { processResults } from "../../api/analytics/utils/utils.js";
@@ -7,6 +6,7 @@ import { sessionsService } from "../sessions/sessionsService.js";
 import { userIdService } from "../userId/userIdService.js";
 import { r2Storage } from "../storage/r2StorageService.js";
 import { siteConfig } from "../../lib/siteConfig.js";
+import { parseClickHouseTimestamp, toClickHouseSeconds, toReplayEventTimestamp } from "./replayTimestamp.js";
 
 export interface RequestMetadata {
   userAgent: string;
@@ -76,7 +76,7 @@ export class SessionReplayIngestService {
           session_id: sessionId,
           user_id: userId,
           identified_user_id: identifiedUserId,
-          timestamp: event.timestamp,
+          timestamp: toReplayEventTimestamp(event.timestamp),
           event_type: event.type,
           event_data: "", // Empty string when using R2
           event_data_key: r2BatchKey,
@@ -94,7 +94,7 @@ export class SessionReplayIngestService {
           session_id: sessionId,
           user_id: userId,
           identified_user_id: identifiedUserId,
-          timestamp: event.timestamp,
+          timestamp: toReplayEventTimestamp(event.timestamp),
           event_type: event.type,
           event_data: serializedData,
           event_data_key: null,
@@ -188,9 +188,9 @@ export class SessionReplayIngestService {
     }
 
     // Calculate duration
-    const startTime = new Date(sessionReplayData.start_time);
-    const endTime = sessionReplayData.end_time ? new Date(sessionReplayData.end_time) : null;
-    const durationMs = endTime ? endTime.getTime() - startTime.getTime() : null;
+    const startTime = parseClickHouseTimestamp(sessionReplayData.start_time);
+    const endTime = sessionReplayData.end_time ? parseClickHouseTimestamp(sessionReplayData.end_time) : null;
+    const durationMs = endTime ? endTime.toMillis() - startTime.toMillis() : null;
 
     // Insert or update metadata
     await clickhouse.insert({
@@ -201,8 +201,8 @@ export class SessionReplayIngestService {
           session_id: sessionId,
           user_id: userId,
           identified_user_id: identifiedUserId,
-          start_time: DateTime.fromJSDate(startTime).toFormat("yyyy-MM-dd HH:mm:ss"),
-          end_time: endTime ? DateTime.fromJSDate(endTime).toFormat("yyyy-MM-dd HH:mm:ss") : null,
+          start_time: toClickHouseSeconds(startTime),
+          end_time: endTime ? toClickHouseSeconds(endTime) : null,
           duration_ms: durationMs,
           event_count: sessionReplayData.event_count || 0,
           compressed_size_bytes: sessionReplayData.compressed_size_bytes || 0,
