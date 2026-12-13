@@ -31,13 +31,24 @@ jobs:
     timeout-minutes: 90
     env:
       TZ: UTC
+      HAS_SYNC_APP: ${{ secrets.RENOVATE_APP_CLIENT_ID != '' && secrets.RENOVATE_APP_PRIVATE_KEY != '' }}
 
     steps:
+      # GITHUB_TOKEN can never push changes to .github/workflows; the App token can.
+      - name: Create App token
+        id: app-token
+        if: env.HAS_SYNC_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+
       - name: Checkout fork
         uses: actions/checkout@v6.0.3
         with:
           fetch-depth: 0
-          token: ${{ secrets.SYNC_TOKEN || github.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - uses: pnpm/action-setup@v4
 
@@ -52,7 +63,7 @@ jobs:
 
       - name: Sync, test, and release
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           INPUT_UPSTREAM_TAG: ${{ inputs.upstream_tag }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: |
@@ -306,7 +317,10 @@ jobs:
               --notes "Rybbit ${UPSTREAM_TAG} with OIDC login and group/team mapping."
           fi
 
-          gh workflow run "$PUBLISH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$UPSTREAM_TAG"
+          # Pushes made with GITHUB_TOKEN trigger no workflows; App-token tag pushes start the publish themselves.
+          if [ "$HAS_SYNC_APP" != "true" ]; then
+            gh workflow run "$PUBLISH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$UPSTREAM_TAG"
+          fi
 
       - name: Alert on failure
         if: failure() && inputs.dry_run != true
