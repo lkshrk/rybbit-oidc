@@ -5,15 +5,11 @@ import { recordSessionReplay } from "./recordSessionReplay.js";
 
 const mocks = vi.hoisted(() => ({
   getConfig: vi.fn(),
-  isIPExcluded: vi.fn(),
-  isCountryExcluded: vi.fn(),
-  isPathExcluded: vi.fn(),
-  isHostnameExcluded: vi.fn(),
-  isUserAgentExcluded: vi.fn(),
+  decideSiteExclusion: vi.fn(),
   isSiteOverLimit: vi.fn(),
   isSiteWithoutReplay: vi.fn(),
-  getLocation: vi.fn(),
   recordEvents: vi.fn(),
+  loggerDebug: vi.fn(),
   loggerInfo: vi.fn(),
   loggerError: vi.fn(),
 }));
@@ -21,12 +17,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../lib/siteConfig.js", () => ({
   siteConfig: {
     getConfig: mocks.getConfig,
-    isIPExcluded: mocks.isIPExcluded,
-    isCountryExcluded: mocks.isCountryExcluded,
-    isPathExcluded: mocks.isPathExcluded,
-    isHostnameExcluded: mocks.isHostnameExcluded,
-    isUserAgentExcluded: mocks.isUserAgentExcluded,
   },
+}));
+
+vi.mock("../../services/sites/siteExclusionDecision.js", () => ({
+  decideSiteExclusion: mocks.decideSiteExclusion,
 }));
 
 vi.mock("../../services/usageService.js", () => ({
@@ -36,21 +31,10 @@ vi.mock("../../services/usageService.js", () => ({
   },
 }));
 
-vi.mock("../../db/geolocation/geolocation.js", () => ({
-  getLocation: mocks.getLocation,
-}));
-
 vi.mock("../../services/replay/sessionReplayIngestService.js", () => ({
   SessionReplayIngestService: vi.fn().mockImplementation(() => ({
     recordEvents: mocks.recordEvents,
   })),
-}));
-
-vi.mock("../../lib/logger/logger.js", () => ({
-  logger: {
-    info: mocks.loggerInfo,
-    error: mocks.loggerError,
-  },
 }));
 
 type ReplyStub = FastifyReply & {
@@ -103,6 +87,11 @@ function createRequest(overrides: RequestOverrides = {}): ReplayRequest {
       ...overrides.headers,
     },
     ip: overrides.ip ?? "203.0.113.10",
+    log: {
+      error: mocks.loggerError,
+      debug: mocks.loggerDebug,
+      info: mocks.loggerInfo,
+    },
   } as unknown as ReplayRequest;
 }
 
@@ -127,51 +116,100 @@ describe("recordSessionReplay exclusions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getConfig.mockResolvedValue(baseConfig);
-    mocks.isIPExcluded.mockResolvedValue(false);
-    mocks.isCountryExcluded.mockResolvedValue(false);
-    mocks.isPathExcluded.mockResolvedValue(false);
-    mocks.isHostnameExcluded.mockResolvedValue(false);
-    mocks.isUserAgentExcluded.mockResolvedValue(false);
+    mocks.decideSiteExclusion.mockResolvedValue({ excluded: false });
     mocks.isSiteOverLimit.mockReturnValue(false);
     mocks.isSiteWithoutReplay.mockReturnValue(false);
-    mocks.getLocation.mockResolvedValue({});
-    mocks.recordEvents.mockResolvedValue(undefined);
+    mocks.recordEvents.mockResolvedValue({ capped: false });
   });
 
-  it("uses the shared IP exclusion matcher before recording replay batches", async () => {
+  it("records the replay when the Site Exclusion Decision accepts the request", async () => {
+    const reply = createReply();
+
+    await recordSessionReplay(createRequest(), reply);
+
+    expect(mocks.decideSiteExclusion).toHaveBeenCalledOnce();
+    expect(mocks.recordEvents).toHaveBeenCalledWith(
+      42,
+      baseBody,
+      expect.objectContaining({
+        userAgent: "Mozilla/5.0 HeadlessChrome/120",
+        ipAddress: "198.51.100.10",
+        origin: "https://example.com",
+        referrer: "https://example.com/admin/users",
+        anonymousId: undefined,
+        receivedAt: expect.any(Date),
+      })
+    );
+    expect(reply.sentPayload).toEqual({ success: true });
+  });
+
+  it.each(["anonymousId", "anonymous_id"])("hands ingestion the persistent client id sent as %s", async field => {
+    const reply = createReply();
+
+    await recordSessionReplay(
+      createRequest({ body: { ...baseBody, [field]: "client-123" } as RecordSessionReplayRequest }),
+      reply
+    );
+
+    expect(mocks.recordEvents).toHaveBeenCalledWith(
+      42,
+      baseBody,
+      expect.objectContaining({ anonymousId: "client-123" })
+    );
+  });
+
+  it("tells the script to stop recording once the session is over its size cap", async () => {
+    mocks.recordEvents.mockResolvedValue({ capped: true });
+
+    const reply = createReply();
+    await recordSessionReplay(createRequest(), reply);
+
+    expect(reply.sentPayload).toEqual({
+      success: true,
+      stopRecording: true,
+      message: "Session replay size limit reached",
+    });
+  });
+
+  it("asks the script for a full snapshot when the session needs one", async () => {
+    mocks.recordEvents.mockResolvedValue({ capped: false, needsFullSnapshot: true });
+
+    const reply = createReply();
+    await recordSessionReplay(createRequest(), reply);
+
+    expect(reply.sentPayload).toEqual({ success: true, takeFullSnapshot: true });
+  });
+
+  it("maps an IP Site Exclusion Decision to the replay skip response", async () => {
     mocks.getConfig.mockResolvedValue({
       ...baseConfig,
       excludedIPs: ["198.51.100.0/24"],
     });
-    mocks.isIPExcluded.mockResolvedValue(true);
+    mocks.decideSiteExclusion.mockResolvedValue({
+      excluded: true,
+      reason: "ip",
+      label: "IP",
+      value: "198.51.100.10",
+    });
 
     const reply = createReply();
     await recordSessionReplay(createRequest(), reply);
 
-    expect(mocks.isIPExcluded).toHaveBeenCalledWith("198.51.100.10", "site_abc");
+    expect(mocks.decideSiteExclusion).toHaveBeenCalledWith(
+      expect.objectContaining({ siteId: 42, excludedIPs: ["198.51.100.0/24"] }),
+      {
+        ipAddress: "198.51.100.10",
+        candidateIps: ["198.51.100.10", "203.0.113.10"],
+        pathname: "/admin/users",
+        querystring: "?tab=settings",
+        hostname: "example.com",
+        userAgent: "Mozilla/5.0 HeadlessChrome/120",
+      }
+    );
     expect(mocks.recordEvents).not.toHaveBeenCalled();
     expect(reply.sentPayload).toEqual({
       success: true,
       message: "Session replay not recorded - IP excluded",
-    });
-  });
-
-  it("does not record replay batches for excluded page paths", async () => {
-    mocks.getConfig.mockResolvedValue({
-      ...baseConfig,
-      excludedPaths: ["/admin/*"],
-    });
-    mocks.isPathExcluded.mockResolvedValue(true);
-
-    const reply = createReply();
-    await recordSessionReplay(createRequest(), reply);
-
-    expect(mocks.isPathExcluded).toHaveBeenCalledWith("/admin/users", "site_abc");
-    expect(mocks.recordEvents).not.toHaveBeenCalled();
-    expect(reply.status).toHaveBeenCalledWith(200);
-    expect(reply.sentPayload).toEqual({
-      success: true,
-      message: "Session replay not recorded - path excluded",
     });
   });
 
@@ -180,7 +218,12 @@ describe("recordSessionReplay exclusions", () => {
       ...baseConfig,
       excludedHostnames: ["*.vercel.app"],
     });
-    mocks.isHostnameExcluded.mockResolvedValue(true);
+    mocks.decideSiteExclusion.mockResolvedValue({
+      excluded: true,
+      reason: "hostname",
+      label: "hostname",
+      value: "preview.vercel.app",
+    });
 
     const reply = createReply();
     await recordSessionReplay(
@@ -195,29 +238,75 @@ describe("recordSessionReplay exclusions", () => {
       reply
     );
 
-    expect(mocks.isHostnameExcluded).toHaveBeenCalledWith("preview.vercel.app", "site_abc");
+    expect(mocks.decideSiteExclusion).toHaveBeenCalledWith(
+      expect.objectContaining({ excludedHostnames: ["*.vercel.app"] }),
+      expect.objectContaining({ hostname: "preview.vercel.app", pathname: "/app" })
+    );
     expect(mocks.recordEvents).not.toHaveBeenCalled();
     expect(reply.sentPayload).toEqual({
       success: true,
       message: "Session replay not recorded - hostname excluded",
     });
   });
+});
 
-  it("does not record replay batches for excluded user agents", async () => {
-    mocks.getConfig.mockResolvedValue({
-      ...baseConfig,
-      excludedUserAgents: ["HeadlessChrome"],
-    });
-    mocks.isUserAgentExcluded.mockResolvedValue(true);
+describe("recordSessionReplay bot detection", () => {
+  const browserHeaders = {
+    "user-agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+    accept: "*/*",
+    "accept-language": "en-US,en;q=0.9",
+    "accept-encoding": "gzip, deflate, br",
+    "sec-fetch-site": "cross-site",
+    "sec-fetch-mode": "cors",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.decideSiteExclusion.mockResolvedValue({ excluded: false });
+    mocks.isSiteOverLimit.mockReturnValue(false);
+    mocks.isSiteWithoutReplay.mockReturnValue(false);
+    mocks.recordEvents.mockResolvedValue({ capped: false });
+  });
+
+  it("does not store a detected bot's replay when the Site blocks bots", async () => {
+    mocks.getConfig.mockResolvedValue({ ...baseConfig, blockBots: true });
 
     const reply = createReply();
     await recordSessionReplay(createRequest(), reply);
 
-    expect(mocks.isUserAgentExcluded).toHaveBeenCalledWith("Mozilla/5.0 HeadlessChrome/120", "site_abc");
     expect(mocks.recordEvents).not.toHaveBeenCalled();
-    expect(reply.sentPayload).toEqual({
-      success: true,
-      message: "Session replay not recorded - user agent excluded",
-    });
+    expect(reply.sentPayload).toEqual({ success: true, message: "Session replay not recorded - bot detected" });
+  });
+
+  it("convicts on the strong client signals the tracker sends with the batch", async () => {
+    mocks.getConfig.mockResolvedValue({ ...baseConfig, blockBots: true });
+
+    const reply = createReply();
+    await recordSessionReplay(
+      createRequest({ headers: browserHeaders, body: { ...baseBody, _bsm: 1 } as RecordSessionReplayRequest }),
+      reply
+    );
+
+    expect(mocks.recordEvents).not.toHaveBeenCalled();
+  });
+
+  it("stores a detected bot's replay when the Site does not block bots", async () => {
+    mocks.getConfig.mockResolvedValue({ ...baseConfig, blockBots: false });
+
+    const reply = createReply();
+    await recordSessionReplay(createRequest(), reply);
+
+    expect(mocks.recordEvents).toHaveBeenCalledOnce();
+  });
+
+  it("stores a browser's replay when the Site blocks bots", async () => {
+    mocks.getConfig.mockResolvedValue({ ...baseConfig, blockBots: true });
+
+    const reply = createReply();
+    await recordSessionReplay(createRequest({ headers: browserHeaders }), reply);
+
+    expect(mocks.recordEvents).toHaveBeenCalledOnce();
+    expect(reply.sentPayload).toEqual({ success: true });
   });
 });

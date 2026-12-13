@@ -22,6 +22,7 @@ concurrency:
 permissions:
   actions: write
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
@@ -29,6 +30,8 @@ jobs:
     name: Sync latest upstream release
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      TZ: UTC
 
     steps:
       - name: Checkout fork
@@ -36,6 +39,12 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
 
       - name: Configure git
         run: |
@@ -249,20 +258,19 @@ jobs:
             rm -rf "${paths[@]}" 2>/dev/null || sudo rm -rf "${paths[@]}"
           }
 
-          run_check "shared:npm-ci" npm --prefix shared ci
-          run_check "shared:npm-run-build" npm --prefix shared run build
+          run_check "install" pnpm install --frozen-lockfile
+          run_check "shared:build" pnpm --filter @rybbit/shared run build
 
-          run_check "server:npm-ci" npm --prefix server ci --legacy-peer-deps
-          run_check "server:npm-run-test-run" npm --prefix server run test:run
-          run_check "server:tsc-no-emit" bash -lc "cd server && npx tsc --noEmit"
-          run_check "server:npm-run-build" npm --prefix server run build
+          run_check "server:test" pnpm --filter rybbit-backend run test:run
+          run_check "server:typecheck" pnpm --filter rybbit-backend exec tsc --noEmit
+          run_check "server:build" pnpm --filter rybbit-backend run build
 
-          run_check "client:npm-ci" npm --prefix client ci --legacy-peer-deps
-          run_check "client:npm-run-lint" npm --prefix client run lint
-          run_check "client:npm-run-build" npm --prefix client run build
+          run_check "client:typecheck" pnpm --filter client run typecheck
+          run_check "client:lint" pnpm --filter client run lint
+          run_check "client:build" pnpm --filter client run build
 
           run_check "cleanup:pre-oidc-e2e" cleanup_generated_artifacts
-          run_check "oidc:e2e-docker" npm --prefix client run test:e2e:oidc
+          run_check "oidc:e2e-docker" node e2e/oidc/run-docker.mjs
           run_check "cleanup:post-oidc-e2e" cleanup_generated_artifacts
           git checkout -- client/messages || true
 
@@ -300,3 +308,30 @@ jobs:
           fi
 
           gh workflow run "$PUBLISH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$UPSTREAM_TAG"
+
+      - name: Report failure in the tracking issue
+        if: failure() && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          title="Upstream sync is failing"
+          body="$(printf 'The upstream sync failed on %s.\n\nLatest failed run: %s\n\nOpen sync pull requests carry the details. Close this issue once a sync succeeds; the next success closes it automatically.' "$(date -u +%F)" "$RUN_URL")"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+      - name: Close the tracking issue
+        if: success() && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          title="Upstream sync is failing"
+          for number in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${title}\" in:title" --json number --jq '.[].number'); do
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Upstream sync succeeded: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          done

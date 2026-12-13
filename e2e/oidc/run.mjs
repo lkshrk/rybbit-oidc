@@ -185,18 +185,11 @@ async function seedOrganization() {
      ON CONFLICT ("id") DO NOTHING;`);
 }
 
-async function ensureNodeInstall(directory, args = ["ci"]) {
-  if (existsSync(path.join(directory, "node_modules", ".package-lock.json"))) return;
-  await run("npm", args, { cwd: directory });
-}
-
 async function ensureDependencies() {
-  const sharedDir = path.join(repoRoot, "shared");
-
-  await ensureNodeInstall(sharedDir);
-  await run("npm", ["run", "build"], { cwd: sharedDir });
-  await ensureNodeInstall(path.join(repoRoot, "server"), ["ci", "--legacy-peer-deps"]);
-  await ensureNodeInstall(path.join(repoRoot, "client"), ["ci", "--legacy-peer-deps"]);
+  if (!existsSync(path.join(repoRoot, "node_modules", ".modules.yaml"))) {
+    await run("pnpm", ["install", "--frozen-lockfile"]);
+  }
+  await run("pnpm", ["--filter", "@rybbit/shared", "run", "build"]);
 }
 
 async function runShiplightTest() {
@@ -216,7 +209,7 @@ async function runShiplightTest() {
 
 async function stageStandaloneAssets() {
   const clientDir = path.join(repoRoot, "client");
-  const standaloneDir = path.join(clientDir, ".next", "standalone");
+  const standaloneDir = path.join(clientDir, ".next", "standalone", "client");
   await mkdir(path.join(standaloneDir, ".next"), { recursive: true });
   await cp(path.join(clientDir, ".next", "static"), path.join(standaloneDir, ".next", "static"), {
     recursive: true,
@@ -306,7 +299,7 @@ let client;
 
 try {
   await ensureDependencies();
-  await run("npm", ["run", "db:migrate"], { cwd: path.join(repoRoot, "server"), env: serverEnv });
+  await run("pnpm", ["run", "db:migrate"], { cwd: path.join(repoRoot, "server"), env: serverEnv });
   await seedOrganization();
 
   provider = start("node", [path.join(__dirname, "provider.mjs")], {
@@ -320,13 +313,13 @@ try {
   });
   await waitForUrl(`${issuer}/.well-known/openid-configuration`);
 
-  await run("npm", ["run", "build"], { cwd: path.join(repoRoot, "server"), env: serverEnv });
+  await run("pnpm", ["run", "build"], { cwd: path.join(repoRoot, "server"), env: serverEnv });
   backend = start("node", ["dist/index.js"], { cwd: path.join(repoRoot, "server"), env: serverEnv });
   await waitForUrl(`${backendUrl}/api/health`);
 
-  await run("npm", ["run", "build"], { cwd: path.join(repoRoot, "client"), env: clientEnv });
+  await run("pnpm", ["run", "build"], { cwd: path.join(repoRoot, "client"), env: clientEnv });
   await stageStandaloneAssets();
-  client = start("node", [".next/standalone/server.js"], {
+  client = start("node", [".next/standalone/client/server.js"], {
     cwd: path.join(repoRoot, "client"),
     env: {
       ...clientEnv,

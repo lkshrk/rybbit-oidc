@@ -7,8 +7,8 @@ import { userStore } from "../../../lib/userStore";
 import { AuthInput } from "@/components/auth/AuthInput";
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthError } from "@/components/auth/AuthError";
+import { OidcButton, OidcOnly, useOidcConfig } from "@/components/auth/oidc";
 import { SocialButtons } from "@/components/auth/SocialButtons";
-import { useConfigs } from "@/lib/configs";
 
 interface LoginProps {
   callbackURL: string;
@@ -16,7 +16,7 @@ interface LoginProps {
 
 export function Login({ callbackURL }: LoginProps) {
   const t = useExtracted();
-  const { configs, isLoading: isLoadingConfigs } = useConfigs();
+  const { credentialLoginDisabled } = useOidcConfig();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string>("");
   const [email, setEmail] = useState("");
@@ -51,25 +51,18 @@ export function Login({ callbackURL }: LoginProps) {
     }
   };
 
-  if (isLoadingConfigs) return null;
-
-  if (configs?.disableCredentialLogin) {
-    return (
-      <div className="flex flex-col gap-4">
-        <SocialButtons onError={setError} callbackURL={callbackURL} showEmailDivider={false} />
-        <AuthError error={error} />
-      </div>
-    );
-  }
+  if (credentialLoginDisabled) return <OidcOnly error={error} onError={setError} callbackURL={callbackURL} />;
 
   return (
     <form onSubmit={handleLogin}>
       <div className="flex flex-col gap-4">
+        <OidcButton onError={setError} callbackURL={callbackURL} />
         <SocialButtons onError={setError} callbackURL={callbackURL} />
         <AuthInput
           id="email"
           label={t("Email")}
           type="email"
+          autoComplete="email"
           placeholder="example@email.com"
           required
           value={email}
@@ -79,6 +72,7 @@ export function Login({ callbackURL }: LoginProps) {
           id="password"
           label={t("Password")}
           type="password"
+          autoComplete="current-password"
           placeholder="••••••••"
           required
           value={password}

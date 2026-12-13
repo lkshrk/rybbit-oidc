@@ -200,7 +200,7 @@ describe("OIDC configuration", () => {
     ]);
   });
 
-  it("uses default scopes and maps Better Auth user fields without exposing group claims", () => {
+  it("uses default scopes and maps Better Auth user fields without exposing group claims", async () => {
     configureOidcEnv([]);
 
     const providers = getBetterAuthOidcProviders();
@@ -209,17 +209,22 @@ describe("OIDC configuration", () => {
       name: "Person",
       email: "person@example.com",
       email_verified: true,
+      emailVerified: true,
       image: "https://example.com/avatar.png",
       groups: ["analytics"],
     });
+    const accountSubject = await providers[0].accountSubject?.({
+      tokens: {},
+      profile: { sub: "subject_1", emailVerified: true },
+    });
 
+    expect(accountSubject).toBe("subject_1");
     expect(providers).toHaveLength(1);
     expect(providers[0]).toMatchObject({
       providerId: "oidc",
       scopes: ["openid", "profile", "email"],
     });
     expect(mappedUser).toEqual({
-      id: "subject_1",
       name: "Person",
       email: "person@example.com",
       emailVerified: true,
@@ -249,7 +254,7 @@ describe("OIDC configuration", () => {
       name: "Person",
       email: "person@example.com",
       emailVerified: true,
-      image: null,
+      image: undefined,
       groups: ["analytics-admins"],
     });
 
@@ -303,7 +308,7 @@ describe("OIDC configuration", () => {
       name: "Person",
       email: "person@example.com",
       emailVerified: true,
-      image: null,
+      image: undefined,
       groups: ["analytics"],
     });
 

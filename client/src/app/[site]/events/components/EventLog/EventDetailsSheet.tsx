@@ -6,18 +6,18 @@ import { DateTime } from "luxon";
 import Link from "next/link";
 import { Event } from "../../../../../api/analytics/endpoints";
 import { fetchSessions } from "../../../../../api/analytics/endpoints/sessions";
-import { EventTypeIcon } from "../../../../../components/EventIcons";
+import { CopyButton } from "../../../../../components/interior/copy-button";
 import { SessionCard, SessionCardSkeleton } from "../../../../../components/Sessions/SessionCard";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../../../../components/ui/sheet";
 import { hour12, userLocale } from "../../../../../lib/dateTimeUtils";
-import { useEventTypeLabel } from "../../../../../lib/events";
-import { getRegionName } from "../../../../../lib/geo";
-import { getTimezone } from "../../../../../lib/store";
+import { useGetRegionName } from "../../../../../lib/geo";
+import { getTimezone, useStore } from "../../../../../lib/store";
 import { getCountryName, getUserDisplayName, truncateString } from "../../../../../lib/utils";
 import { Browser } from "../../../components/shared/icons/Browser";
 import { CountryFlag } from "../../../components/shared/icons/CountryFlag";
 import { DeviceIcon } from "../../../components/shared/icons/Device";
 import { OperatingSystem } from "../../../components/shared/icons/OperatingSystem";
+import { EventTypeMark, useEventTypeLabels } from "../EventTypeMark";
 import { buildEventPath, parseEventProperties } from "./eventLogUtils";
 
 interface EventDetailsSheetProps {
@@ -29,8 +29,13 @@ interface EventDetailsSheetProps {
 
 export function EventDetailsSheet({ open, onOpenChange, event, site }: EventDetailsSheetProps) {
   const t = useExtracted();
-  const getEventTypeLabel = useEventTypeLabel();
+  const { getRegionName } = useGetRegionName();
+  const { singular: typeLabels } = useEventTypeLabels();
+  // Set on a private-link view, so the user link stays inside it.
+  const privateKey = useStore(state => state.privateKey);
   const selectedEventProperties = event ? parseEventProperties(event) : {};
+  const propertiesJson =
+    Object.keys(selectedEventProperties).length > 0 ? JSON.stringify(selectedEventProperties, null, 2) : "";
 
   const sessionQuery = useQuery({
     queryKey: ["event-session", site, event?.session_id],
@@ -62,8 +67,12 @@ export function EventDetailsSheet({ open, onOpenChange, event, site }: EventDeta
         <SheetHeader className="mb-4">
           <SheetTitle>
             <div className="flex items-center gap-2">
-              <EventTypeIcon type={event?.type || ""} className="w-5 h-5" />
-              <span className="font-medium">{getEventTypeLabel(event?.type || "")}</span>
+              <EventTypeMark type={event?.type || ""} className="w-5 h-5" />
+              <span className="font-medium">
+                {event?.type === "custom_event" && event.event_name
+                  ? event.event_name
+                  : (typeLabels[event?.type || ""] ?? typeLabels.custom_event)}
+              </span>
             </div>
           </SheetTitle>
         </SheetHeader>
@@ -82,7 +91,7 @@ export function EventDetailsSheet({ open, onOpenChange, event, site }: EventDeta
                   <div className="flex items-center justify-between border-b border-neutral-50 dark:border-neutral-850 pb-1.5">
                     <span className="text-neutral-500 dark:text-neutral-400">{t("User")}</span>
                     <Link
-                      href={`/${site}/user/${encodeURIComponent(event.identified_user_id || event.user_id)}`}
+                      href={`/${site}/${privateKey ? `${privateKey}/` : ""}user/${encodeURIComponent(event.identified_user_id || event.user_id)}`}
                       className="hover:underline"
                     >
                       {getUserDisplayName({
@@ -172,12 +181,22 @@ export function EventDetailsSheet({ open, onOpenChange, event, site }: EventDeta
               </div>
             </div>
 
-            {Object.keys(selectedEventProperties).length > 0 && (
+            {propertiesJson && (
               <div>
                 <div className="text-sm font-medium mb-2">{t("Properties")}</div>
-                <pre className="text-xs bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md p-3 overflow-auto max-h-64">
-                  {JSON.stringify(selectedEventProperties, null, 2)}
-                </pre>
+                <div className="relative">
+                  <pre className="text-xs bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-md p-3 pr-10 overflow-auto max-h-64">
+                    {propertiesJson}
+                  </pre>
+                  <CopyButton
+                    iconOnly
+                    size="xs"
+                    tooltip
+                    value={propertiesJson}
+                    label={t("Copy properties as JSON")}
+                    className="absolute right-2 top-2"
+                  />
+                </div>
               </div>
             )}
 

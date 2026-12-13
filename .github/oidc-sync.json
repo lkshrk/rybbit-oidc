@@ -6,14 +6,19 @@
   "failureMode": "open_pull_request",
   "failureBranchPrefix": "sync/",
   "publishWorkflow": "docker-publish.yml",
-  "requiredVersionFiles": ["client/package.json", "server/package.json"],
+  "requiredVersionFiles": [
+    "client/package.json",
+    "server/package.json"
+  ],
   "requiredChecks": [
-    "server:npm-run-test-run",
-    "server:tsc-no-emit",
-    "server:npm-run-build",
-    "shared:npm-run-build",
-    "client:npm-run-lint",
-    "client:npm-run-build",
+    "install",
+    "shared:build",
+    "server:test",
+    "server:typecheck",
+    "server:build",
+    "client:typecheck",
+    "client:lint",
+    "client:build",
     "oidc:e2e-docker"
   ]
 }

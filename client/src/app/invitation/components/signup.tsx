@@ -8,9 +8,9 @@ import { IS_CLOUD } from "../../../lib/const";
 import { AuthInput } from "@/components/auth/AuthInput";
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthError } from "@/components/auth/AuthError";
+import { OidcButton, OidcOnly, useOidcConfig } from "@/components/auth/oidc";
 import { SocialButtons } from "@/components/auth/SocialButtons";
 import { Turnstile } from "@/components/auth/Turnstile";
-import { useConfigs } from "@/lib/configs";
 
 interface SignupProps {
   callbackURL: string;
@@ -18,7 +18,7 @@ interface SignupProps {
 
 export function Signup({ callbackURL }: SignupProps) {
   const t = useExtracted();
-  const { configs, isLoading: isLoadingConfigs } = useConfigs();
+  const { credentialLoginDisabled } = useOidcConfig();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string>("");
   const [email, setEmail] = useState("");
@@ -71,26 +71,19 @@ export function Signup({ callbackURL }: SignupProps) {
     }
   };
 
-  if (isLoadingConfigs) return null;
-
-  if (configs?.disableCredentialLogin) {
-    return (
-      <div className="flex flex-col gap-4">
-        <SocialButtons onError={setError} callbackURL={callbackURL} mode="signup" showEmailDivider={false} />
-        <AuthError error={error} />
-      </div>
-    );
-  }
+  if (credentialLoginDisabled) return <OidcOnly error={error} onError={setError} callbackURL={callbackURL} mode="signup" />;
 
   return (
     <form onSubmit={handleSignup}>
       <div className="flex flex-col gap-4">
+        <OidcButton onError={setError} callbackURL={callbackURL} mode="signup" />
         <SocialButtons onError={setError} callbackURL={callbackURL} mode="signup" />
 
         <AuthInput
           id="email"
           label={t("Email")}
           type="email"
+          autoComplete="email"
           placeholder="email@example.com"
           required
           value={email}
@@ -101,6 +94,7 @@ export function Signup({ callbackURL }: SignupProps) {
           id="password"
           label={t("Password")}
           type="password"
+          autoComplete="new-password"
           placeholder="••••••••"
           required
           value={password}

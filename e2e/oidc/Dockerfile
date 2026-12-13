@@ -6,6 +6,8 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true
 ENV NODE_PATH=/opt/shiplight/node_modules
 ENV PATH="/opt/shiplight/node_modules/.bin:${PATH}"
 
+RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
+
 WORKDIR /repo
 
 COPY e2e/oidc/package*.json /opt/shiplight/

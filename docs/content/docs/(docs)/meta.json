@@ -6,11 +6,11 @@
   "pages": [
     "index",
     "comparison",
-    "architecture",
     "self-host-vs-cloud",
     "---Usage---",
     "script",
     "script-troubleshooting",
+    "localhost-tracking",
     "track-events",
     "autocapture",
     "identify-users",
@@ -18,13 +18,19 @@
     "guides",
     "proxy-guide",
     "sdks",
+    "mcp",
     "hiding-own-traffic",
     "filter-traffic",
     "bot-detection",
+    "segments",
+    "annotations",
     "goals",
     "funnels",
+    "dashboards",
     "embeds",
+    "rollup",
     "feature-guides",
+    "keyboard-shortcuts",
     "---Self-hosting---",
     "self-hosting",
     "managing-your-installation",
@@ -41,7 +47,6 @@
     "data-import",
     "---Other---",
     "definitions",
-    "privacy",
-    "contact"
+    "roadmap"
   ]
 }

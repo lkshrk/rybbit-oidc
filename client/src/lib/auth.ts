@@ -1,6 +1,7 @@
-import { adminClient, genericOAuthClient, organizationClient, emailOTPClient } from "better-auth/client/plugins";
+import { adminClient, organizationClient, emailOTPClient } from "better-auth/client/plugins";
 import { apiKeyClient } from "@better-auth/api-key/client";
 import { createAuthClient } from "better-auth/react";
+import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 
 const invitationSiteAccessFields = {
   hasRestrictedSiteAccess: {
@@ -12,6 +13,12 @@ const invitationSiteAccessFields = {
     type: "number[]" as const,
     required: false,
     defaultValue: [] as number[],
+  },
+  // Role on those sites (editor, member or viewer); absent means the invited role.
+  siteRole: {
+    type: "string" as const,
+    // Literal, so the invite input types the field as optional.
+    required: false as const,
   },
 };
 
@@ -31,7 +38,7 @@ export const authClient = createAuthClient({
     }),
     emailOTPClient(),
     apiKeyClient(),
-    genericOAuthClient(),
+    oauthProviderClient(),
   ],
   fetchOptions: {
     credentials: "include",

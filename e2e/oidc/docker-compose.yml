@@ -6,6 +6,7 @@ services:
     working_dir: /repo
     volumes:
       - ../..:/repo
+      - ${OIDC_E2E_NODE_MODULES_ROOT:-/tmp/rybbit-oidc-e2e-node-modules}/root:/repo/node_modules
       - ${OIDC_E2E_NODE_MODULES_ROOT:-/tmp/rybbit-oidc-e2e-node-modules}/shared:/repo/shared/node_modules
       - ${OIDC_E2E_NODE_MODULES_ROOT:-/tmp/rybbit-oidc-e2e-node-modules}/server:/repo/server/node_modules
       - ${OIDC_E2E_NODE_MODULES_ROOT:-/tmp/rybbit-oidc-e2e-node-modules}/client:/repo/client/node_modules

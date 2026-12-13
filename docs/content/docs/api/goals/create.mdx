@@ -15,7 +15,7 @@ import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 POST /api/sites/:site/goals
 ```
 
-Creates a new goal for tracking conversions.
+Creates a new goal for tracking conversions. Requires the member role or above on the site (the `goals:write` permission). Returns `201` on success and `400` with `details` when the body fails validation.
 
 ### Path Parameters
 
@@ -41,7 +41,7 @@ Creates a new goal for tracking conversions.
     goalType: {
       description: 'Type of goal',
       type: 'string',
-      typeDescription: '"path" | "event"',
+      typeDescription: '"path" | "event" | "outbound" | "button_click" | "form_submit" | "copy"',
       required: true,
     },
     config: {
@@ -52,35 +52,40 @@ Creates a new goal for tracking conversions.
   }}
 />
 
-#### GoalConfig for Path Goals
+#### GoalConfig Object
+
+Which fields apply depends on `goalType`. Path goals need `pathPattern` and event goals need `eventName`; autocapture goals need nothing, and match every event of their type when `valuePattern` is omitted.
 
 <TypeTable
   type={{
     pathPattern: {
-      description: 'URL path pattern to match. Supports wildcards (*)',
+      description: 'path goals: URL path pattern. * matches within one path segment, ** across segments. Required for path goals.',
       type: 'string',
-      required: true,
-      typeDescription: 'e.g., "/checkout/*", "/signup/complete"',
+      required: false,
     },
-  }}
-/>
-
-#### GoalConfig for Event Goals
-
-<TypeTable
-  type={{
     eventName: {
-      description: 'Event name to match',
+      description: 'event goals: custom event name to match exactly. Required for event goals.',
       type: 'string',
-      required: true,
+      required: false,
+    },
+    valuePattern: {
+      description: 'Autocapture goals (outbound, button_click, form_submit, copy): wildcard pattern matched against the destination URL (outbound), the button or copied text (button_click, copy), or the form name, ID, or action (form_submit). * matches one or more characters, ** zero or more. Omit to match every event of the type.',
+      type: 'string',
+      typeDescription: 'Max 512 characters',
+      required: false,
+    },
+    propertyFilters: {
+      description: 'Exact-match filters that must all pass. For event and autocapture goals they match event properties; for path goals they match URL query parameters. Property values are compared as strings: a boolean or number stored as a native JSON value (e.g. `{ gift: true }`) does not match.',
+      type: 'Array<{ key: string; value: string | number | boolean }>',
+      required: false,
     },
     eventPropertyKey: {
-      description: 'Property key to match (optional)',
+      description: 'Deprecated: use propertyFilters. Single property key; ignored when propertyFilters is set. Must be sent together with eventPropertyValue.',
       type: 'string',
       required: false,
     },
     eventPropertyValue: {
-      description: 'Property value to match (required if key is provided)',
+      description: 'Deprecated: use propertyFilters. Single property value; ignored when propertyFilters is set.',
       type: 'string | number | boolean',
       required: false,
     },
@@ -108,7 +113,7 @@ Creates a new goal for tracking conversions.
 <Tabs items={['cURL', 'JavaScript', 'Python', 'PHP', 'Ruby', 'Go', 'Rust', 'Java', '.NET']}>
   <Tab value="cURL">
 ```bash title="Path Goal"
-curl -X POST "https://app.rybbit.io/api/sites/1/goals23" \
+curl -X POST "https://app.rybbit.io/api/sites/1/goals" \
   -H "Authorization: Bearer your_api_key_here" \
   -H "Content-Type: application/json" \
   -d '{
@@ -123,7 +128,7 @@ curl -X POST "https://app.rybbit.io/api/sites/1/goals23" \
   <Tab value="JavaScript">
 ```javascript title="Event Goal"
 const response = await fetch(
-  'https://app.rybbit.io/api/sites/1/goals23',
+  'https://app.rybbit.io/api/sites/1/goals',
   {
     method: 'POST',
     headers: {
@@ -150,7 +155,7 @@ const data = await response.json();
 import requests
 
 response = requests.post(
-    'https://app.rybbit.io/api/sites/1/goals23',
+    'https://app.rybbit.io/api/sites/1/goals',
     json={
         'name': 'Signup Complete',
         'goalType': 'path',
@@ -177,7 +182,7 @@ $body = [
 ];
 
 $ch = curl_init();
-curl_setopt($ch, CURLOPT_URL, 'https://app.rybbit.io/api/sites/1/goals23');
+curl_setopt($ch, CURLOPT_URL, 'https://app.rybbit.io/api/sites/1/goals');
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 curl_setopt($ch, CURLOPT_POST, true);
 curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
@@ -197,7 +202,7 @@ $data = json_decode($response, true);
 require 'net/http'
 require 'json'
 
-uri = URI('https://app.rybbit.io/api/sites/1/goals23')
+uri = URI('https://app.rybbit.io/api/sites/1/goals')
 request = Net::HTTP::Post.new(uri)
 request['Authorization'] = 'Bearer your_api_key_here'
 request['Content-Type'] = 'application/json'
@@ -225,7 +230,7 @@ body := map[string]interface{}{
 }
 jsonBody, _ := json.Marshal(body)
 
-req, _ := http.NewRequest("POST", "https://app.rybbit.io/api/sites/1/goals23", bytes.NewBuffer(jsonBody))
+req, _ := http.NewRequest("POST", "https://app.rybbit.io/api/sites/1/goals", bytes.NewBuffer(jsonBody))
 req.Header.Set("Authorization", "Bearer your_api_key_here")
 req.Header.Set("Content-Type", "application/json")
 
@@ -249,7 +254,7 @@ let body = serde_json::json!({
 
 let client = reqwest::Client::new();
 let res = client
-    .post("https://app.rybbit.io/api/sites/1/goals23")
+    .post("https://app.rybbit.io/api/sites/1/goals")
     .header("Authorization", "Bearer your_api_key_here")
     .json(&body)
     .send()
@@ -272,7 +277,7 @@ String json = """
 
 HttpClient client = HttpClient.newHttpClient();
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://app.rybbit.io/api/sites/1/goals23"))
+    .uri(URI.create("https://app.rybbit.io/api/sites/1/goals"))
     .header("Authorization", "Bearer your_api_key_here")
     .header("Content-Type", "application/json")
     .POST(HttpRequest.BodyPublishers.ofString(json))
@@ -298,7 +303,7 @@ var content = new StringContent(
     Encoding.UTF8,
     "application/json");
 
-var response = await client.PostAsync("https://app.rybbit.io/api/sites/1/goals23", content);
+var response = await client.PostAsync("https://app.rybbit.io/api/sites/1/goals", content);
 var data = await response.Content.ReadAsStringAsync();
 ```
   </Tab>

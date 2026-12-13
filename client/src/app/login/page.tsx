@@ -3,12 +3,13 @@
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthError } from "@/components/auth/AuthError";
 import { AuthInput } from "@/components/auth/AuthInput";
+import { OidcButton, useOidcConfig } from "@/components/auth/oidc";
 import { SocialButtons } from "@/components/auth/SocialButtons";
 import { Turnstile } from "@/components/auth/Turnstile";
 import { useExtracted } from "next-intl";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { RybbitTextLogo } from "../../components/RybbitLogo";
 import { SpinningGlobe } from "../../components/SpinningGlobe";
 import { useSetPageTitle } from "../../hooks/useSetPageTitle";
@@ -17,8 +18,12 @@ import { useConfigs } from "../../lib/configs";
 import { IS_CLOUD } from "../../lib/const";
 import { userStore } from "../../lib/userStore";
 
-export default function Page() {
+function LoginPage() {
+  const searchParams = useSearchParams();
+  const requestedReturn = searchParams.get("returnTo") ?? "";
+  const returnTo = /^\/\d+\/[a-f0-9]{12}\?claim=1$/i.test(requestedReturn) ? requestedReturn : "/";
   const { configs, isLoading: isLoadingConfigs } = useConfigs();
+  const { credentialLoginDisabled } = useOidcConfig();
   useSetPageTitle("Login");
   const t = useExtracted();
   const [email, setEmail] = useState("");
@@ -26,8 +31,6 @@ export default function Page() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [turnstileToken, setTurnstileToken] = useState<string>("");
-  const router = useRouter();
-  const showCredentialLogin = !isLoadingConfigs && !configs?.disableCredentialLogin;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,7 +63,10 @@ export default function Page() {
         userStore.setState({
           user: data.user,
         });
-        router.push("/");
+        // A document navigation, not router.push(): this page subscribed to the active organization
+        // while signed out and got a 401, and a client-side push keeps that stale result, so the
+        // home page finds no organization and shows no sites until a reload.
+        window.location.assign(returnTo);
       }
 
       if (error) {
@@ -87,60 +93,61 @@ export default function Page() {
         <div className="flex-1 flex flex-col justify-center w-full max-w-[550px] mx-auto">
           <h1 className="text-lg text-neutral-600 dark:text-neutral-300 mb-6">{t("Welcome back")}</h1>
           <div className="flex flex-col gap-4">
-            <SocialButtons onError={setError} showEmailDivider={showCredentialLogin} />
-            {showCredentialLogin && (
-              <form onSubmit={handleSubmit}>
-                <div className="flex flex-col gap-4">
-                  <AuthInput
-                    id="email"
-                    label={t("Email")}
-                    type="email"
-                    placeholder="example@email.com"
-                    required
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
+            <OidcButton onError={setError} callbackURL={returnTo} />
+            <SocialButtons onError={setError} callbackURL={returnTo} />
+            <form onSubmit={handleSubmit} hidden={credentialLoginDisabled}>
+              <div className="flex flex-col gap-4">
+                <AuthInput
+                  id="email"
+                  label={t("Email")}
+                  type="email"
+                  autoComplete="email"
+                  placeholder="example@email.com"
+                  required
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                />
+
+                <AuthInput
+                  id="password"
+                  label={t("Password")}
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  required
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  rightElement={
+                    IS_CLOUD && (
+                      <Link href="/reset-password" className="text-xs text-muted-foreground hover:text-primary">
+                        {t("Forgot password?")}
+                      </Link>
+                    )
+                  }
+                />
+
+                {turnstileEnabled && (
+                  <Turnstile
+                    onSuccess={token => setTurnstileToken(token)}
+                    onError={() => setTurnstileToken("")}
+                    onExpire={() => setTurnstileToken("")}
+                    className="flex justify-center"
                   />
+                )}
 
-                  <AuthInput
-                    id="password"
-                    label={t("Password")}
-                    type="password"
-                    placeholder="••••••••"
-                    required
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    rightElement={
-                      IS_CLOUD && (
-                        <Link href="/reset-password" className="text-xs text-muted-foreground hover:text-primary">
-                          {t("Forgot password?")}
-                        </Link>
-                      )
-                    }
-                  />
+                <AuthButton
+                  isLoading={isLoading}
+                  loadingText={t("Logging in...")}
+                  disabled={turnstileEnabled ? !turnstileToken || isLoading : isLoading}
+                >
+                  {t("Login")}
+                </AuthButton>
 
-                  {turnstileEnabled && (
-                    <Turnstile
-                      onSuccess={token => setTurnstileToken(token)}
-                      onError={() => setTurnstileToken("")}
-                      onExpire={() => setTurnstileToken("")}
-                      className="flex justify-center"
-                    />
-                  )}
+                <AuthError error={error} title={t("Error Logging In")} />
+              </div>
+            </form>
 
-                  <AuthButton
-                    isLoading={isLoading}
-                    loadingText={t("Logging in...")}
-                    disabled={turnstileEnabled ? !turnstileToken || isLoading : isLoading}
-                  >
-                    {t("Login")}
-                  </AuthButton>
-
-                  <AuthError error={error} title={t("Error Logging In")} />
-                </div>
-              </form>
-            )}
-
-            {showCredentialLogin && !configs?.disableSignup && (
+            {!credentialLoginDisabled && (!configs?.disableSignup || !isLoadingConfigs) && (
               <div className="text-center text-sm">
                 {t("Don't have an account?")}{" "}
                 <Link
@@ -173,5 +180,13 @@ export default function Page() {
         <SpinningGlobe />
       </div>
     </div>
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={null}>
+      <LoginPage />
+    </Suspense>
   );
 }

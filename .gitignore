@@ -50,6 +50,8 @@ tests/oidc-login.spec.ts
 
 .claude/
 
+.codex/
+
 .agents/
 
 .deepsec/
@@ -60,3 +62,11 @@ tests/oidc-login.spec.ts
 !.github/oidc-sync.json
 
 .impeccable/critique
+# design-sync (claude.ai/design) machine state
+.ds-sync/
+ds-bundle/
+.design-sync/.cache/
+.design-sync/learnings/
+.design-sync/node_modules
+.design-sync/pkg/node_modules
+.design-sync/pkg/dist/

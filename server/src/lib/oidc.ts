@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
-import type { GenericOAuthConfig } from "better-auth/plugins";
+import type { BetterAuthPlugin } from "better-auth";
+import { genericOAuth, type GenericOAuthConfig } from "better-auth/plugins";
 
 import { db } from "../db/postgres/postgres.js";
 import { member, team, teamMember, user } from "../db/postgres/schema.js";
@@ -32,6 +33,7 @@ type Claims = Record<string, unknown>;
 const pendingClaimsByProviderEmail = new Map<string, { claims: Claims; expiresAt: number }>();
 const CLAIM_TTL_MS = 10 * 60 * 1000;
 export const OIDC_PROVIDER_ID = "oidc";
+export const DISABLE_CREDENTIAL_LOGIN = process.env.DISABLE_CREDENTIAL_LOGIN === "true";
 
 function splitEnvList(value?: string) {
   return (value ?? "")
@@ -175,23 +177,65 @@ export function getBetterAuthOidcProviders(): GenericOAuthConfig[] {
       clientSecret: provider.clientSecret,
       discoveryUrl: provider.discoveryUrl,
       scopes: provider.scopes,
+      // Keeps the 1.5-era account id (profile.id, then sub) so existing account rows still match.
+      accountSubject: ({ profile }) => String(profile.id ?? profile.sub ?? ""),
       mapProfileToUser: profile => {
         storeOidcClaims(profile);
         return {
-          id:
-            typeof profile.id === "string"
-              ? profile.id
-              : typeof profile.sub === "string"
-                ? profile.sub
-                : String(profile.id ?? ""),
           name: typeof profile.name === "string" ? profile.name : "",
           email: typeof profile.email === "string" ? profile.email : "",
           emailVerified: Boolean(profile.emailVerified ?? profile.email_verified),
-          image: typeof profile.image === "string" ? profile.image : null,
+          image: typeof profile.image === "string" ? profile.image : undefined,
         };
       },
     },
   ];
+}
+
+// better-auth 1.7 routes generic providers through /callback/:id; 1.5 used /oauth2/callback/:providerId.
+export function isOidcCallback(ctx: { path?: string; params?: Record<string, string | undefined> } | null | undefined) {
+  const path = ctx?.path;
+  if (!path || !(path.startsWith("/callback/") || path.startsWith("/oauth2/callback/"))) return false;
+  const providerId = ctx.params?.id ?? ctx.params?.providerId ?? path.split("/").pop();
+  return providerId === OIDC_PROVIDER_ID;
+}
+
+const oidcGroupMappingPlugin = {
+  id: "oidc-group-mapping",
+  init() {
+    return {
+      options: {
+        databaseHooks: {
+          session: {
+            create: {
+              async before(session: { userId: string }, ctx: Parameters<typeof isOidcCallback>[0]) {
+                if (!isOidcCallback(ctx)) return;
+                try {
+                  await applyOidcGroupMappingForUser(session.userId);
+                } catch (error) {
+                  console.error("Error applying OIDC group mapping:", error);
+                }
+              },
+            },
+          },
+        },
+      },
+    };
+  },
+} satisfies BetterAuthPlugin;
+
+export function oidcPublicConfig() {
+  const provider = getOidcProvider();
+  return {
+    disableCredentialLogin: DISABLE_CREDENTIAL_LOGIN,
+    oidcProvider: provider ? { name: provider.name } : null,
+  };
+}
+
+export function oidcAuthPlugins(): BetterAuthPlugin[] {
+  const providers = getBetterAuthOidcProviders();
+  if (providers.length === 0) return [];
+  return [genericOAuth({ config: providers }), oidcGroupMappingPlugin];
 }
 
 export async function applyOidcGroupMappingForUser(userId: string) {

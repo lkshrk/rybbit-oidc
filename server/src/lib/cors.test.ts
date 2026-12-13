@@ -5,7 +5,9 @@ import {
   createCorsOptionsDelegate,
   createRejectUntrustedOriginHook,
   getTrustedCorsOrigins,
+  isTrackerCorsPath,
   normalizeCorsOrigin,
+  TRACKER_PREFLIGHT_MAX_AGE_SECONDS,
 } from "./cors.js";
 
 async function buildCorsTestApp(env: NodeJS.ProcessEnv) {
@@ -18,6 +20,9 @@ async function buildCorsTestApp(env: NodeJS.ProcessEnv) {
   app.delete("/api/sites/:siteId", async () => ({ success: true }));
   app.get("/api/sites/:siteId/sessions", async () => ({ data: [] }));
   app.post("/api/track", async () => ({ success: true }));
+  app.post("/api/session-replay/record/:siteId", async () => ({ success: true }));
+  app.post("/api/site/:siteId/feature-flags/evaluate", async () => ({ flags: {} }));
+  app.post("/api/mcp", async () => ({ success: true }));
   app.get("/api/version", async () => ({ version: "0.0.0" }));
 
   await app.ready();
@@ -144,6 +149,48 @@ describe("CORS policy", () => {
     }
   });
 
+  it("treats /api/mcp like other authenticated routes: trusted origins or no Origin at all", async () => {
+    const app = await buildCorsTestApp({
+      NODE_ENV: "production",
+      BASE_URL: "https://rybbit.example.com",
+    });
+
+    try {
+      const preflight = await app.inject({
+        method: "OPTIONS",
+        url: "/api/mcp",
+        headers: {
+          origin: "https://rybbit.example.com",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "Authorization,MCP-Protocol-Version",
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers["access-control-allow-origin"]).toBe("https://rybbit.example.com");
+      expect(preflight.headers["access-control-allow-headers"]).toContain("MCP-Protocol-Version");
+
+      const untrusted = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        headers: { origin: "https://attacker.example" },
+      });
+      expect(untrusted.statusCode).toBe(403);
+
+      const opaqueOrigin = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        headers: { origin: "null" },
+      });
+      expect(opaqueOrigin.statusCode).toBe(403);
+
+      // Server-side MCP clients send no Origin header and pass through.
+      const serverSideClient = await app.inject({ method: "POST", url: "/api/mcp" });
+      expect(serverSideClient.statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("allows public session-list requests without credentials", async () => {
     const app = await buildCorsTestApp({
       NODE_ENV: "production",
@@ -188,6 +235,71 @@ describe("CORS policy", () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe("tracker preflight caching", () => {
+  const env = { NODE_ENV: "production", BASE_URL: "https://app.rybbit.example" };
+
+  function preflight(app: Awaited<ReturnType<typeof buildCorsTestApp>>, url: string, origin: string, method = "POST") {
+    return app.inject({
+      method: "OPTIONS",
+      url,
+      headers: {
+        origin,
+        "access-control-request-method": method,
+        "access-control-request-headers": "content-type",
+      },
+    });
+  }
+
+  it("lets browsers cache tracker preflights from any origin", async () => {
+    const app = await buildCorsTestApp(env);
+
+    try {
+      for (const url of [
+        "/api/track",
+        "/api/session-replay/record/abc123",
+        "/api/site/abc123/feature-flags/evaluate",
+      ]) {
+        const res = await preflight(app, url, "https://customer.example");
+
+        expect(res.statusCode).toBe(204);
+        expect(res.headers["access-control-allow-origin"]).toBe("https://customer.example");
+        expect(res.headers["access-control-max-age"]).toBe(String(TRACKER_PREFLIGHT_MAX_AGE_SECONDS));
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("keeps the browser default for dashboard and other public routes", async () => {
+    const app = await buildCorsTestApp(env);
+
+    try {
+      const management = await preflight(app, "/api/sites/1", "https://app.rybbit.example", "DELETE");
+      expect(management.statusCode).toBe(204);
+      expect(management.headers["access-control-max-age"]).toBeUndefined();
+
+      const sessions = await preflight(app, "/api/sites/81/sessions", "https://docs.rybbit.com", "GET");
+      expect(sessions.statusCode).toBe(204);
+      expect(sessions.headers["access-control-max-age"]).toBeUndefined();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("matches only the endpoints the tracking script calls", () => {
+    expect(isTrackerCorsPath("/api/track")).toBe(true);
+    expect(isTrackerCorsPath("/api/identify")).toBe(true);
+    expect(isTrackerCorsPath("/api/session-replay/record/abc")).toBe(true);
+    expect(isTrackerCorsPath("/api/site/tracking-config/abc")).toBe(true);
+    expect(isTrackerCorsPath("/api/site/abc/feature-flags/evaluate")).toBe(true);
+
+    expect(isTrackerCorsPath("/api/version")).toBe(false);
+    expect(isTrackerCorsPath("/api/sites/abc/sessions")).toBe(false);
+    expect(isTrackerCorsPath("/api/sites/abc/feature-flags/evaluate")).toBe(false);
+    expect(isTrackerCorsPath("/api/site/abc/feature-flags/evaluate/extra")).toBe(false);
   });
 });
 
