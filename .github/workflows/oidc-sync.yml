@@ -22,7 +22,6 @@ concurrency:
 permissions:
   actions: write
   contents: write
-  issues: write
   pull-requests: write
 
 jobs:
@@ -309,29 +308,23 @@ jobs:
 
           gh workflow run "$PUBLISH_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$UPSTREAM_TAG"
 
-      - name: Report failure in the tracking issue
+      - name: Alert on failure
         if: failure() && inputs.dry_run != true
         env:
-          GH_TOKEN: ${{ github.token }}
+          PUSHOVER_TOKEN: ${{ secrets.PUSHOVER_TOKEN }}
+          PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -eu
-          title="Upstream sync is failing"
-          body="$(printf 'The upstream sync failed on %s.\n\nLatest failed run: %s\n\nOpen sync pull requests carry the details. Close this issue once a sync succeeds; the next success closes it automatically.' "$(date -u +%F)" "$RUN_URL")"
-          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
-          if [ -n "$number" ]; then
-            gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
-          else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          echo "::error::Upstream sync failed: ${RUN_URL}"
+          if [ -z "$PUSHOVER_TOKEN" ] || [ -z "$PUSHOVER_USER_KEY" ]; then
+            echo "::warning::PUSHOVER_TOKEN or PUSHOVER_USER_KEY is not set; no push alert sent."
+            exit 0
           fi
-
-      - name: Close the tracking issue
-        if: success() && inputs.dry_run != true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          title="Upstream sync is failing"
-          for number in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"${title}\" in:title" --json number --jq '.[].number'); do
-            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "Upstream sync succeeded: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          done
+          curl -fsS https://api.pushover.net/1/messages.json \
+            --form-string "token=${PUSHOVER_TOKEN}" \
+            --form-string "user=${PUSHOVER_USER_KEY}" \
+            --form-string "title=rybbit-oidc upstream sync failed" \
+            --form-string "message=The fork could not sync the latest upstream Rybbit release." \
+            --form-string "url=${RUN_URL}" \
+            --form-string "url_title=Failed run" >/dev/null
